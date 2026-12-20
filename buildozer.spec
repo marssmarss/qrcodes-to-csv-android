@@ -11,11 +11,12 @@ version = 1.0
 
 requirements = python3,kivy==2.3.0,pillow,libzbar,pyzbar,pyjnius,android
 
-# Rotation libre Portrait / Paysage
 orientation = all
 fullscreen = 0
 
-# Permissions Android (Caméra + Stockage Android 7 à 15)
+# Icône active (si icon.png n'existe pas dans le dépôt, le workflow en génère une automatiquement)
+icon.filename = %(source.dir)s/icon.png
+
 android.permissions = CAMERA,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,MANAGE_EXTERNAL_STORAGE
 
 android.api = 35
@@ -25,7 +26,6 @@ android.sdk_path = /usr/local/lib/android/sdk
 android.ndk_path = /usr/local/lib/android/sdk/ndk/25.2.9519653
 android.accept_sdk_license = True
 
-# Remplacé dynamiquement par le workflow pour chaque job (32b et 64b)
 android.archs = arm64-v8a
 
 android.allow_backup = True
