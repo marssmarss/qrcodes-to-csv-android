@@ -26,10 +26,11 @@ from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
 from kivy.utils import platform
 
-# Décodage QR Codes (pyzbar + PIL)
 from PIL import Image as PILImage
 from pyzbar.pyzbar import decode as zbar_decode
 
+# Remonte automatiquement l'interface au-dessus du clavier virtuel Android
+Window.softinput_mode = "below_target"
 
 def request_android_permissions():
     """Demande les permissions Caméra et Stockage sur Android."""
@@ -46,7 +47,6 @@ def request_android_permissions():
         ]
         request_permissions(perms)
 
-        # Android 11+ (API 30+) : accès complet aux fichiers pour écrire dans Download
         BuildVersion = autoclass("android.os.Build$VERSION")
         if BuildVersion.SDK_INT >= 30:
             Environment = autoclass("android.os.Environment")
@@ -62,7 +62,6 @@ def request_android_permissions():
                 activity.startActivity(intent)
     except Exception as exc:
         print(f"Erreur permissions Android: {exc}")
-
 
 def generate_beep_wav(filepath, freq=1000, duration_ms=150):
     """Génère un fichier WAV court pour le bip sonore sur Android."""
@@ -80,7 +79,6 @@ def generate_beep_wav(filepath, freq=1000, duration_ms=150):
             frames.extend(struct.pack("<h", val))
         wav_file.writeframes(frames)
 
-
 def add_card_background(widget, rgba=(0.08, 0.10, 0.14, 0.85), radius=12):
     with widget.canvas.before:
         Color(*rgba)
@@ -91,7 +89,6 @@ def add_card_background(widget, rgba=(0.08, 0.10, 0.14, 0.85), radius=12):
         rect.size = instance.size
 
     widget.bind(pos=update_rect, size=update_rect)
-
 
 class QRScannerAndroidApp(App):
 
@@ -115,12 +112,10 @@ class QRScannerAndroidApp(App):
         self.camera_widget = None
         self.is_scanning = False
 
-        # Dossier de stockage interne de l'app pour config et sons
         self.app_dir = self.user_data_dir
         os.makedirs(self.app_dir, exist_ok=True)
         self.config_file = os.path.join(self.app_dir, "app_config.json")
 
-        # Génération des sons (succès et erreur)
         beep_ok_path = os.path.join(self.app_dir, "beep_ok.wav")
         beep_err_path = os.path.join(self.app_dir, "beep_err.wav")
         generate_beep_wav(beep_ok_path, freq=1050, duration_ms=140)
@@ -165,11 +160,12 @@ class QRScannerAndroidApp(App):
         )
         add_card_background(self.left_panel, rgba=(0.08, 0.11, 0.16, 0.88), radius=14)
 
-        cam_bar = BoxLayout(orientation="horizontal", size_hint=(1, None), height=44, spacing=6)
+        cam_bar = BoxLayout(orientation="horizontal", size_hint=(1, None), height=48, spacing=6)
         self.cam_spinner = Spinner(
             text="Caméra Arrière (0)",
             values=("Caméra Arrière (0)", "Caméra Frontale (1)"),
             size_hint_x=0.68,
+            font_size="15sp",
             background_color=(0.18, 0.42, 0.68, 1),
             background_normal="",
         )
@@ -178,6 +174,7 @@ class QRScannerAndroidApp(App):
         btn_bg = Button(
             text="Fond...",
             size_hint_x=0.32,
+            font_size="15sp",
             background_color=(0.25, 0.30, 0.38, 1),
             background_normal="",
             bold=True,
@@ -188,14 +185,14 @@ class QRScannerAndroidApp(App):
         cam_bar.add_widget(btn_bg)
         self.left_panel.add_widget(cam_bar)
 
-        # Conteneur pour le flux caméra Android
         self.camera_container = BoxLayout(size_hint=(1, 1))
         self.left_panel.add_widget(self.camera_container)
 
         self.status_label = Label(
             text="Initialisation des permissions caméra...",
             size_hint=(1, None),
-            height=36,
+            height=38,
+            font_size="15sp",
             bold=True,
             color=(0.3, 0.85, 1, 1),
         )
@@ -210,8 +207,8 @@ class QRScannerAndroidApp(App):
         self.counter_label = Label(
             text="Éléments scannés : 0",
             size_hint=(1, None),
-            height=32,
-            font_size="17sp",
+            height=34,
+            font_size="18sp",
             bold=True,
         )
         self.right_panel.add_widget(self.counter_label)
@@ -229,32 +226,41 @@ class QRScannerAndroidApp(App):
         scroll.add_widget(self.history_grid)
         self.right_panel.add_widget(scroll)
 
-        obs_box = BoxLayout(orientation="vertical", size_hint=(1, None), height=68, spacing=4)
-        obs_box.add_widget(
-            Label(
-                text="Observation globale (écrase la 7e colonne pour tous) :",
-                size_hint=(1, None),
-                height=24,
-                font_size="13sp",
-                halign="left",
-            )
+        # Zone d'observation globale agrandie pour saisie tactile confortable
+        obs_box = BoxLayout(orientation="vertical", size_hint=(1, None), height=92, spacing=6)
+        obs_lbl = Label(
+            text="Observation globale (écrase la 7e colonne pour tous) :",
+            size_hint=(1, None),
+            height=26,
+            font_size="15sp",
+            bold=True,
+            color=(0.85, 0.92, 1, 1),
+            halign="left",
+            valign="middle",
         )
+        obs_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
+        obs_box.add_widget(obs_lbl)
+
         self.obs_input = TextInput(
-            hint_text="Laisser vide pour garder l'observation d'origine",
+            hint_text="Saisir une observation globale (ou laisser vide)...",
             multiline=False,
             size_hint=(1, None),
-            height=40,
-            background_color=(0.14, 0.18, 0.25, 0.95),
+            height=58,
+            font_size="18sp",
+            padding=[14, 16, 14, 16],
+            background_color=(0.15, 0.20, 0.28, 0.98),
             foreground_color=(1, 1, 1, 1),
+            hint_text_color=(0.6, 0.68, 0.78, 1),
             cursor_color=(0.3, 0.85, 1, 1),
         )
         obs_box.add_widget(self.obs_input)
         self.right_panel.add_widget(obs_box)
 
-        btn_box = BoxLayout(orientation="horizontal", size_hint=(1, None), height=48, spacing=10)
+        btn_box = BoxLayout(orientation="horizontal", size_hint=(1, None), height=52, spacing=10)
         btn_clear = Button(
             text="Tout vider",
             size_hint_x=0.38,
+            font_size="16sp",
             background_color=(0.82, 0.24, 0.24, 1),
             background_normal="",
             bold=True,
@@ -264,6 +270,7 @@ class QRScannerAndroidApp(App):
         btn_export = Button(
             text="EXPORTER CSV",
             size_hint_x=0.62,
+            font_size="16sp",
             background_color=(0.14, 0.68, 0.36, 1),
             background_normal="",
             bold=True,
@@ -282,12 +289,10 @@ class QRScannerAndroidApp(App):
         self.on_window_resize(Window, Window.size)
         self.refresh_history_display()
 
-        # Demande les permissions Android puis démarre la caméra
         Clock.schedule_once(self.init_permissions_and_camera, 0.5)
         return root_float
 
     def on_window_resize(self, window, size):
-        """Bascule automatiquement entre Paysage (tablette) et Portrait (téléphone)."""
         w, h = size
         if w >= h:
             self.main_layout.orientation = "horizontal"
@@ -295,13 +300,12 @@ class QRScannerAndroidApp(App):
             self.right_panel.size_hint = (0.52, 1)
         else:
             self.main_layout.orientation = "vertical"
-            self.left_panel.size_hint = (1, 0.45)
-            self.right_panel.size_hint = (1, 0.55)
+            self.left_panel.size_hint = (1, 0.42)
+            self.right_panel.size_hint = (1, 0.58)
 
     def init_permissions_and_camera(self, dt):
         request_android_permissions()
         Clock.schedule_once(lambda d: self.start_camera(0), 1.0)
-        # Analyse d'une image toutes les 0.25s (4 FPS) pour économiser la batterie et le CPU
         Clock.schedule_interval(self.scan_camera_frame, 0.25)
 
     def start_camera(self, index):
@@ -340,9 +344,7 @@ class QRScannerAndroidApp(App):
             if w == 0 or h == 0:
                 return
 
-            # Extraction de la texture Kivy vers PIL Image
             pil_img = PILImage.frombytes(mode="RGBA", size=(w, h), data=tex.pixels)
-            # Sur Android, la texture caméra est souvent inversée verticalement
             pil_img = pil_img.transpose(PILImage.FLIP_TOP_BOTTOM).convert("L")
 
             decoded_objects = zbar_decode(pil_img)
@@ -400,7 +402,7 @@ class QRScannerAndroidApp(App):
             row_box = BoxLayout(
                 orientation="horizontal",
                 size_hint_y=None,
-                height=56,
+                height=58,
                 padding=(8, 4),
                 spacing=6,
             )
@@ -409,7 +411,7 @@ class QRScannerAndroidApp(App):
             info_lbl = Label(
                 text=f"[b]{idx + 1}. {cols[1]}[/b] ({cols[2]}) | S/N: {cols[4]}\nObs: [color=66ccff]{cols[6]}[/color]",
                 markup=True,
-                font_size="13sp",
+                font_size="14sp",
                 halign="left",
                 valign="middle",
                 size_hint_x=0.66,
@@ -421,6 +423,7 @@ class QRScannerAndroidApp(App):
             btn_edit = Button(
                 text="Modif.",
                 size_hint_x=0.20,
+                font_size="14sp",
                 background_color=(0.2, 0.5, 0.8, 1),
                 background_normal="",
             )
@@ -429,6 +432,7 @@ class QRScannerAndroidApp(App):
             btn_del = Button(
                 text="X",
                 size_hint_x=0.14,
+                font_size="15sp",
                 background_color=(0.8, 0.2, 0.2, 1),
                 background_normal="",
                 bold=True,
@@ -452,16 +456,22 @@ class QRScannerAndroidApp(App):
 
         content = BoxLayout(orientation="vertical", padding=10, spacing=8)
         scroll = ScrollView(size_hint=(1, 1))
-        fields_grid = GridLayout(cols=1, spacing=6, size_hint_y=None)
+        fields_grid = GridLayout(cols=1, spacing=8, size_hint_y=None)
         fields_grid.bind(minimum_height=fields_grid.setter("height"))
 
         inputs = []
         for h_idx, header in enumerate(self.headers):
-            field_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=38)
+            field_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=48)
             field_row.add_widget(
-                Label(text=f"{header} :", size_hint_x=0.45, halign="left", font_size="12sp")
+                Label(text=f"{header} :", size_hint_x=0.45, halign="left", font_size="13sp")
             )
-            ti = TextInput(text=cols[h_idx], multiline=False, size_hint_x=0.55)
+            ti = TextInput(
+                text=cols[h_idx],
+                multiline=False,
+                size_hint_x=0.55,
+                font_size="16sp",
+                padding=[10, 12, 10, 12],
+            )
             inputs.append(ti)
             field_row.add_widget(ti)
             fields_grid.add_widget(field_row)
@@ -469,12 +479,16 @@ class QRScannerAndroidApp(App):
         scroll.add_widget(fields_grid)
         content.add_widget(scroll)
 
-        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=44, spacing=10)
+        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=48, spacing=10)
         btn_cancel = Button(
-            text="Annuler", background_color=(0.5, 0.5, 0.5, 1), background_normal=""
+            text="Annuler",
+            font_size="15sp",
+            background_color=(0.5, 0.5, 0.5, 1),
+            background_normal="",
         )
         btn_save = Button(
             text="Enregistrer",
+            font_size="15sp",
             background_color=(0.14, 0.68, 0.36, 1),
             background_normal="",
             bold=True,
@@ -486,7 +500,7 @@ class QRScannerAndroidApp(App):
         popup = Popup(
             title=f"Modifier la ligne #{index + 1}",
             content=content,
-            size_hint=(0.9, 0.85),
+            size_hint=(0.92, 0.88),
         )
 
         def save_changes(inst):
@@ -524,18 +538,30 @@ class QRScannerAndroidApp(App):
         filechooser = FileChooserIconView(path=self.get_download_dir(), dirselect=True)
         content.add_widget(filechooser)
 
-        name_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=40, spacing=8)
-        name_row.add_widget(Label(text="Fichier :", size_hint_x=0.25, bold=True))
-        filename_input = TextInput(text=default_name, multiline=False, size_hint_x=0.75)
+        name_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=50, spacing=8)
+        name_row.add_widget(
+            Label(text="Fichier :", size_hint_x=0.25, bold=True, font_size="15sp")
+        )
+        filename_input = TextInput(
+            text=default_name,
+            multiline=False,
+            size_hint_x=0.75,
+            font_size="16sp",
+            padding=[10, 12, 10, 12],
+        )
         name_row.add_widget(filename_input)
         content.add_widget(name_row)
 
-        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=44, spacing=10)
+        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=48, spacing=10)
         btn_cancel = Button(
-            text="Annuler", background_color=(0.5, 0.5, 0.5, 1), background_normal=""
+            text="Annuler",
+            font_size="15sp",
+            background_color=(0.5, 0.5, 0.5, 1),
+            background_normal="",
         )
         btn_save = Button(
             text="Enregistrer ici",
+            font_size="15sp",
             background_color=(0.14, 0.68, 0.36, 1),
             background_normal="",
             bold=True,
@@ -547,7 +573,7 @@ class QRScannerAndroidApp(App):
         popup = Popup(
             title="Choisir le dossier de sauvegarde (Download)",
             content=content,
-            size_hint=(0.9, 0.85),
+            size_hint=(0.92, 0.88),
         )
 
         def confirm_save(inst):
@@ -629,12 +655,16 @@ class QRScannerAndroidApp(App):
         )
         content.add_widget(filechooser)
 
-        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=44, spacing=10)
+        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=48, spacing=10)
         btn_cancel = Button(
-            text="Annuler", background_color=(0.5, 0.5, 0.5, 1), background_normal=""
+            text="Annuler",
+            font_size="15sp",
+            background_color=(0.5, 0.5, 0.5, 1),
+            background_normal="",
         )
         btn_select = Button(
             text="Appliquer ce fond",
+            font_size="15sp",
             background_color=(0.18, 0.42, 0.68, 1),
             background_normal="",
             bold=True,
@@ -646,7 +676,7 @@ class QRScannerAndroidApp(App):
         popup = Popup(
             title="Choisir une image de fond",
             content=content,
-            size_hint=(0.9, 0.85),
+            size_hint=(0.92, 0.88),
         )
 
         def on_select(inst):
@@ -668,17 +698,18 @@ class QRScannerAndroidApp(App):
 
     def show_popup(self, title, message):
         content = BoxLayout(orientation="vertical", padding=10, spacing=10)
-        lbl = Label(text=message, halign="center")
+        lbl = Label(text=message, halign="center", font_size="15sp")
         lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (w - 20, None)))
         content.add_widget(lbl)
         btn = Button(
             text="OK",
             size_hint=(1, 0.35),
+            font_size="16sp",
             background_color=(0.18, 0.42, 0.68, 1),
             background_normal="",
             bold=True,
         )
-        popup = Popup(title=title, content=content, size_hint=(0.75, 0.45))
+        popup = Popup(title=title, content=content, size_hint=(0.78, 0.48))
         btn.bind(on_press=popup.dismiss)
         content.add_widget(btn)
         popup.open()
@@ -691,7 +722,6 @@ class QRScannerAndroidApp(App):
     def on_resume(self):
         if self.camera_widget:
             self.camera_widget.play = True
-
 
 if __name__ == "__main__":
     QRScannerAndroidApp().run()
