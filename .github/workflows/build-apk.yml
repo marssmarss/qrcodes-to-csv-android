@@ -1,0 +1,47 @@
+name: Compiler APK Android (32b et 64b)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: Installer Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Installer les dépendances système (Buildozer + ZBar)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential git zip unzip openjdk-17-jdk \
+            autoconf libtool pkg-config zlib1g-dev \
+            libncurses5-dev libncursesw5-dev libtinfo6 \
+            cmake libffi-dev libssl-dev automake gettext \
+            libzbar-dev
+          pip install --upgrade pip
+          pip install buildozer Cython==0.29.36 virtualenv
+
+      - name: Cache Buildozer
+        uses: actions/cache@v4
+        with:
+          path: |
+            .buildozer
+            ~/.buildozer
+          key: buildozer-qr-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+
+      - name: Compiler l'APK universel (arm64-v8a + armeabi-v7a)
+        run: |
+          yes | buildozer -v android debug
+
+      - name: Publier l'APK dans les Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: qrcodes_to_csv-android-32-64bit
+          path: bin/*.apk
