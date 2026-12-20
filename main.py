@@ -244,13 +244,13 @@ class QRScannerAndroidApp(App):
         scroll.add_widget(self.history_grid)
         self.right_panel.add_widget(scroll)
 
-        # Zone d'observation globale : hauteur totale = 26 + 6 + 56 = 88 px (aucun chevauchement)
-        obs_box = BoxLayout(orientation="vertical", size_hint=(1, None), height=88, spacing=6)
+        # Zone d'observation globale agrandie (height=130) pour dégager tout le texte
+        obs_box = BoxLayout(orientation="vertical", size_hint=(1, None), height=130, spacing=8)
         obs_lbl = Label(
             text="Observation globale (écrase la 7e colonne pour tous) :",
             size_hint=(1, None),
-            height=26,
-            font_size="14sp",
+            height=30,
+            font_size="15sp",
             bold=True,
             color=(0.85, 0.92, 1, 1),
             halign="left",
@@ -263,9 +263,9 @@ class QRScannerAndroidApp(App):
             hint_text="Saisir une observation globale (ou laisser vide)...",
             multiline=False,
             size_hint=(1, None),
-            height=56,
-            font_size="18sp",
-            padding=[14, 15, 14, 15],
+            height=80,
+            font_size="20sp",
+            padding=[16, 22, 16, 22],
             background_color=(0.15, 0.20, 0.28, 0.98),
             foreground_color=(1, 1, 1, 1),
             hint_text_color=(0.6, 0.68, 0.78, 1),
