@@ -34,9 +34,15 @@ jobs:
 
       - name: Installer build-tools 35.0.0 (aidl) et NDK 25b dans le SDK système
         run: |
-          SDK_BIN=$(find /usr/local/lib/android/sdk/cmdline-tools -name sdkmanager | head -n 1)
-          yes | "$SDK_BIN" --licenses
-          "$SDK_BIN" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;25.2.9519653"
+          SDK_DIR="/usr/local/lib/android/sdk"
+          CMDLINE_DIR=$(find "$SDK_DIR/cmdline-tools" -maxdepth 1 -mindepth 1 -type d | head -n 1)
+          SDK_BIN="$CMDLINE_DIR/bin/sdkmanager"
+
+          # Lien symbolique attendu par Buildozer (/usr/local/lib/android/sdk/tools/bin/sdkmanager)
+          sudo ln -sfn "$CMDLINE_DIR" "$SDK_DIR/tools"
+
+          yes | sudo "$SDK_BIN" --licenses
+          sudo "$SDK_BIN" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;25.2.9519653"
 
       - name: Installer les dépendances système (Buildozer + ZBar)
         run: |
@@ -56,7 +62,7 @@ jobs:
           path: |
             .buildozer
             ~/.buildozer
-          key: buildozer-qr-v3-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-qr-v4-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Compiler l'APK ${{ matrix.label }} (${{ matrix.arch }})
         run: |
