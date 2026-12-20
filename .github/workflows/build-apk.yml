@@ -16,11 +16,17 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Installer Java 17 (requis par Android SDK 35)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Installer les dépendances système (Buildozer + ZBar)
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential git zip unzip openjdk-17-jdk \
+            build-essential git zip unzip \
             autoconf libtool pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev libtinfo6 \
             cmake libffi-dev libssl-dev automake gettext \
@@ -34,10 +40,23 @@ jobs:
           path: |
             .buildozer
             ~/.buildozer
-          key: buildozer-qr-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-qr-v2-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
-      - name: Compiler l'APK universel (arm64-v8a + armeabi-v7a)
+      - name: Installer build-tools (aidl) et compiler l'APK
         run: |
+          # Pré-installation du SDK et des build-tools (contenant aidl) si absents du cache
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          if [ ! -f "$SDK_DIR/build-tools/35.0.0/aidl" ]; then
+            mkdir -p "$SDK_DIR/cmdline-tools"
+            wget -q https://google.com -O /tmp/cmdline.zip
+            unzip -q /tmp/cmdline.zip -d /tmp/cmdline_extract
+            mv /tmp/cmdline_extract/cmdline-tools "$SDK_DIR/cmdline-tools/latest"
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" \
+              "platform-tools" \
+              "platforms;android-35" \
+              "build-tools;35.0.0"
+          fi
+
           yes | buildozer -v android debug
 
       - name: Publier l'APK dans les Artifacts
