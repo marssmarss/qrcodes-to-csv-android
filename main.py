@@ -244,13 +244,13 @@ class QRScannerAndroidApp(App):
         scroll.add_widget(self.history_grid)
         self.right_panel.add_widget(scroll)
 
-        # Zone d'observation globale agrandie (height=130) pour dégager tout le texte
-        obs_box = BoxLayout(orientation="vertical", size_hint=(1, None), height=130, spacing=8)
+        # Zone d'observation globale avec centrage vertical automatique du texte
+        obs_box = BoxLayout(orientation="vertical", size_hint=(1, None), height=120, spacing=6)
         obs_lbl = Label(
             text="Observation globale (écrase la 7e colonne pour tous) :",
             size_hint=(1, None),
-            height=30,
-            font_size="15sp",
+            height=28,
+            font_size="14sp",
             bold=True,
             color=(0.85, 0.92, 1, 1),
             halign="left",
@@ -263,16 +263,25 @@ class QRScannerAndroidApp(App):
             hint_text="Saisir une observation globale (ou laisser vide)...",
             multiline=False,
             size_hint=(1, None),
-            height=80,
-            font_size="20sp",
-            padding=[16, 22, 16, 22],
+            height=68,
+            font_size="17sp",
             background_color=(0.15, 0.20, 0.28, 0.98),
             foreground_color=(1, 1, 1, 1),
             hint_text_color=(0.6, 0.68, 0.78, 1),
             cursor_color=(0.3, 0.85, 1, 1),
         )
+
+        # Centre automatiquement le texte verticalement dans la boîte
+        def center_input_text(instance, *args):
+            v_pad = max(6, (instance.height - instance.line_height) / 2.0)
+            instance.padding = [14, v_pad, 14, v_pad]
+
+        self.obs_input.bind(height=center_input_text, line_height=center_input_text)
+        Clock.schedule_once(lambda dt: center_input_text(self.obs_input), 0.1)
+
         obs_box.add_widget(self.obs_input)
         self.right_panel.add_widget(obs_box)
+
 
         # Boutons d'action en bas (bien séparés de obs_box grâce à spacing=10)
         btn_box = BoxLayout(orientation="horizontal", size_hint=(1, None), height=52, spacing=10)
