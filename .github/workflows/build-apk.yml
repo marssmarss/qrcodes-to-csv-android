@@ -65,6 +65,8 @@ jobs:
           key: buildozer-qr-v4-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Compiler l'APK ${{ matrix.label }} (${{ matrix.arch }})
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: |
           sed -i "s/^android.archs =.*/android.archs = ${{ matrix.arch }}/" buildozer.spec
           yes | buildozer -v android debug
