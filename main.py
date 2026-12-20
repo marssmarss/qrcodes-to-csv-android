@@ -1,6 +1,5 @@
 import csv
 from datetime import datetime
-import io
 import json
 import math
 import os
@@ -29,24 +28,15 @@ from kivy.utils import platform
 from PIL import Image as PILImage
 from pyzbar.pyzbar import decode as zbar_decode
 
-# Remonte automatiquement l'interface au-dessus du clavier virtuel Android
-Window.softinput_mode = "below_target"
+# Remonte la vue au-dessus du clavier virtuel Android sans écraser les widgets
+Window.softinput_mode = "pan"
 
-def request_android_permissions():
-    """Demande les permissions Caméra et Stockage sur Android."""
+def request_storage_all_files_android11():
+    """Ouvre l'écran d'autorisation 'Accès à tous les fichiers' sur Android 11+."""
     if platform != "android":
         return
     try:
-        from android.permissions import Permission, request_permissions
         from jnius import autoclass
-
-        perms = [
-            Permission.CAMERA,
-            Permission.READ_EXTERNAL_STORAGE,
-            Permission.WRITE_EXTERNAL_STORAGE,
-        ]
-        request_permissions(perms)
-
         BuildVersion = autoclass("android.os.Build$VERSION")
         if BuildVersion.SDK_INT >= 30:
             Environment = autoclass("android.os.Environment")
@@ -61,10 +51,34 @@ def request_android_permissions():
                 intent.setData(uri)
                 activity.startActivity(intent)
     except Exception as exc:
-        print(f"Erreur permissions Android: {exc}")
+        print(f"Erreur permission stockage Android 11+: {exc}")
+
+def get_android_camera_labels():
+    """Interroge Android pour connaître les caméras réelles (Arrière / Frontale)."""
+    if platform != "android":
+        return {"Caméra 0": 0, "Caméra 1": 1}
+    try:
+        from jnius import autoclass
+        HardwareCamera = autoclass("android.hardware.Camera")
+        CameraInfo = autoclass("android.hardware.Camera$CameraInfo")
+        count = HardwareCamera.getNumberOfCameras()
+        cam_map = {}
+        for i in range(count):
+            info = CameraInfo()
+            HardwareCamera.getCameraInfo(i, info)
+            if info.facing == CameraInfo.CAMERA_FACING_BACK:
+                cam_map[f"Caméra Arrière ({i})"] = i
+            elif info.facing == CameraInfo.CAMERA_FACING_FRONT:
+                cam_map[f"Caméra Frontale ({i})"] = i
+            else:
+                cam_map[f"Caméra ({i})"] = i
+        if cam_map:
+            return cam_map
+    except Exception as exc:
+        print(f"Info caméras Android: {exc}")
+    return {"Caméra Arrière (0)": 0, "Caméra Frontale (1)": 1}
 
 def generate_beep_wav(filepath, freq=1000, duration_ms=150):
-    """Génère un fichier WAV court pour le bip sonore sur Android."""
     if os.path.exists(filepath):
         return
     sample_rate = 22050
@@ -108,9 +122,11 @@ class QRScannerAndroidApp(App):
         ]
 
         self.scanned_items = []
-        self.current_cam_index = 0
+        self.cam_map = get_android_camera_labels()
+        self.current_cam_index = next(iter(self.cam_map.values()), 0)
         self.camera_widget = None
         self.is_scanning = False
+        self.camera_permission_granted = (platform != "android")
 
         self.app_dir = self.user_data_dir
         os.makedirs(self.app_dir, exist_ok=True)
@@ -161,9 +177,10 @@ class QRScannerAndroidApp(App):
         add_card_background(self.left_panel, rgba=(0.08, 0.11, 0.16, 0.88), radius=14)
 
         cam_bar = BoxLayout(orientation="horizontal", size_hint=(1, None), height=48, spacing=6)
+        cam_labels = list(self.cam_map.keys())
         self.cam_spinner = Spinner(
-            text="Caméra Arrière (0)",
-            values=("Caméra Arrière (0)", "Caméra Frontale (1)"),
+            text=cam_labels[0],
+            values=cam_labels,
             size_hint_x=0.68,
             font_size="15sp",
             background_color=(0.18, 0.42, 0.68, 1),
@@ -189,18 +206,19 @@ class QRScannerAndroidApp(App):
         self.left_panel.add_widget(self.camera_container)
 
         self.status_label = Label(
-            text="Initialisation des permissions caméra...",
+            text="En attente de l'autorisation caméra...",
             size_hint=(1, None),
-            height=38,
-            font_size="15sp",
+            height=40,
+            font_size="14sp",
             bold=True,
             color=(0.3, 0.85, 1, 1),
         )
+        self.status_label.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
         self.left_panel.add_widget(self.status_label)
 
         # Panneau Historique & Export
         self.right_panel = BoxLayout(
-            orientation="vertical", size_hint=(0.52, 1), padding=10, spacing=8
+            orientation="vertical", size_hint=(0.52, 1), padding=10, spacing=10
         )
         add_card_background(self.right_panel, rgba=(0.08, 0.11, 0.16, 0.88), radius=14)
 
@@ -226,13 +244,13 @@ class QRScannerAndroidApp(App):
         scroll.add_widget(self.history_grid)
         self.right_panel.add_widget(scroll)
 
-        # Zone d'observation globale agrandie pour saisie tactile confortable
-        obs_box = BoxLayout(orientation="vertical", size_hint=(1, None), height=92, spacing=6)
+        # Zone d'observation globale : hauteur totale = 26 + 6 + 56 = 88 px (aucun chevauchement)
+        obs_box = BoxLayout(orientation="vertical", size_hint=(1, None), height=88, spacing=6)
         obs_lbl = Label(
             text="Observation globale (écrase la 7e colonne pour tous) :",
             size_hint=(1, None),
             height=26,
-            font_size="15sp",
+            font_size="14sp",
             bold=True,
             color=(0.85, 0.92, 1, 1),
             halign="left",
@@ -245,9 +263,9 @@ class QRScannerAndroidApp(App):
             hint_text="Saisir une observation globale (ou laisser vide)...",
             multiline=False,
             size_hint=(1, None),
-            height=58,
+            height=56,
             font_size="18sp",
-            padding=[14, 16, 14, 16],
+            padding=[14, 15, 14, 15],
             background_color=(0.15, 0.20, 0.28, 0.98),
             foreground_color=(1, 1, 1, 1),
             hint_text_color=(0.6, 0.68, 0.78, 1),
@@ -256,6 +274,7 @@ class QRScannerAndroidApp(App):
         obs_box.add_widget(self.obs_input)
         self.right_panel.add_widget(obs_box)
 
+        # Boutons d'action en bas (bien séparés de obs_box grâce à spacing=10)
         btn_box = BoxLayout(orientation="horizontal", size_hint=(1, None), height=52, spacing=10)
         btn_clear = Button(
             text="Tout vider",
@@ -289,7 +308,7 @@ class QRScannerAndroidApp(App):
         self.on_window_resize(Window, Window.size)
         self.refresh_history_display()
 
-        Clock.schedule_once(self.init_permissions_and_camera, 0.5)
+        Clock.schedule_once(self.init_permissions_and_camera, 0.3)
         return root_float
 
     def on_window_resize(self, window, size):
@@ -300,36 +319,104 @@ class QRScannerAndroidApp(App):
             self.right_panel.size_hint = (0.52, 1)
         else:
             self.main_layout.orientation = "vertical"
-            self.left_panel.size_hint = (1, 0.42)
-            self.right_panel.size_hint = (1, 0.58)
+            self.left_panel.size_hint = (1, 0.40)
+            self.right_panel.size_hint = (1, 0.60)
 
     def init_permissions_and_camera(self, dt):
-        request_android_permissions()
-        Clock.schedule_once(lambda d: self.start_camera(0), 1.0)
-        Clock.schedule_interval(self.scan_camera_frame, 0.25)
-
-    def start_camera(self, index):
-        self.current_cam_index = index
-        self.camera_container.clear_widgets()
-        if self.camera_widget is not None:
-            self.camera_widget.play = False
-            self.camera_widget = None
+        if platform != "android":
+            self.camera_permission_granted = True
+            self.start_camera(self.current_cam_index)
+            Clock.schedule_interval(self.scan_camera_frame, 0.25)
+            return
 
         try:
-            self.camera_widget = Camera(
-                index=index,
-                resolution=(640, 480),
-                play=True,
-                allow_stretch=True,
-                keep_ratio=True,
-            )
-            self.camera_container.add_widget(self.camera_widget)
-            self.set_status(f"Caméra {index} active — Visez un QR code", (0.3, 0.85, 1, 1))
+            from android.permissions import Permission, check_permission, request_permissions
+
+            def on_perms_result(permissions, grants):
+                # Vérifie si la permission CAMERA a été accordée
+                cam_ok = False
+                for perm, grant in zip(permissions, grants):
+                    if perm == Permission.CAMERA and grant:
+                        cam_ok = True
+                if cam_ok or check_permission(Permission.CAMERA):
+                    self.camera_permission_granted = True
+                    Clock.schedule_once(lambda d: self.start_camera(self.current_cam_index), 0.3)
+                    Clock.schedule_interval(self.scan_camera_frame, 0.25)
+                else:
+                    Clock.schedule_once(
+                        lambda d: self.set_status(
+                            "Permission caméra refusée. Activez-la dans Paramètres.",
+                            (1, 0.3, 0.3, 1),
+                        )
+                    )
+
+            perms = [
+                Permission.CAMERA,
+                Permission.READ_EXTERNAL_STORAGE,
+                Permission.WRITE_EXTERNAL_STORAGE,
+            ]
+            if check_permission(Permission.CAMERA):
+                self.camera_permission_granted = True
+                self.start_camera(self.current_cam_index)
+                Clock.schedule_interval(self.scan_camera_frame, 0.25)
+            else:
+                request_permissions(perms, on_perms_result)
         except Exception as exc:
-            self.set_status(f"Erreur caméra {index} : {exc}", (1, 0.3, 0.3, 1))
+            self.set_status(f"Erreur init permissions: {exc}", (1, 0.3, 0.3, 1))
+
+    def release_current_camera(self):
+        """Libère proprement le matériel caméra Android avant d'en ouvrir un autre."""
+        if self.camera_widget is not None:
+            try:
+                self.camera_widget.play = False
+                if hasattr(self.camera_widget, "_camera") and self.camera_widget._camera is not None:
+                    self.camera_widget._camera.stop()
+                    if hasattr(self.camera_widget._camera, "_android_camera") and self.camera_widget._camera._android_camera is not None:
+                        self.camera_widget._camera._android_camera.release()
+                        self.camera_widget._camera._android_camera = None
+            except Exception as exc:
+                print(f"Libération caméra: {exc}")
+            self.camera_widget = None
+        self.camera_container.clear_widgets()
+
+    def start_camera(self, index):
+        if not self.camera_permission_granted:
+            self.set_status("Autorisation caméra requise avant démarrage.", (1, 0.7, 0.2, 1))
+            return
+
+        self.current_cam_index = index
+        self.set_status(f"Ouverture de la caméra {index}...", (0.3, 0.85, 1, 1))
+        self.release_current_camera()
+
+        # Laisse 0.35s au pilote matériel Android pour libérer le capteur précédent
+        Clock.schedule_once(lambda dt: self._mount_camera_widget(index), 0.35)
+
+    def _mount_camera_widget(self, index):
+        # Essaie 640x480 puis la résolution par défaut (-1, -1) si le capteur arrière refuse 640x480
+        for res in [(640, 480), (-1, -1)]:
+            try:
+                cam = Camera(
+                    index=index,
+                    resolution=res,
+                    play=True,
+                    allow_stretch=True,
+                    keep_ratio=True,
+                )
+                self.camera_widget = cam
+                self.camera_container.add_widget(cam)
+                self.set_status(f"Caméra {index} active — Visez un QR code", (0.3, 0.85, 1, 1))
+                return
+            except Exception as exc:
+                print(f"Échec caméra {index} en {res}: {exc}")
+                self.release_current_camera()
+
+        self.set_status(
+            f"Impossible d'ouvrir la caméra {index} (occupée ou non supportée).",
+            (1, 0.3, 0.3, 1),
+        )
 
     def on_camera_select(self, spinner, text):
-        idx = 0 if "0" in text else 1
+        idx = self.cam_map.get(text, 0)
         if idx != self.current_cam_index:
             self.start_camera(idx)
 
@@ -531,6 +618,8 @@ class QRScannerAndroidApp(App):
             self.show_popup("Attention", "Aucun scan à exporter.")
             return
 
+        request_storage_all_files_android11()
+
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         default_name = f"export_qrcodes_{timestamp}.csv"
 
@@ -648,6 +737,7 @@ class QRScannerAndroidApp(App):
         return ""
 
     def choose_background_image(self, instance):
+        request_storage_all_files_android11()
         content = BoxLayout(orientation="vertical", padding=10, spacing=10)
         filechooser = FileChooserIconView(
             path=self.get_download_dir(),
@@ -715,13 +805,12 @@ class QRScannerAndroidApp(App):
         popup.open()
 
     def on_pause(self):
-        if self.camera_widget:
-            self.camera_widget.play = False
+        self.release_current_camera()
         return True
 
     def on_resume(self):
-        if self.camera_widget:
-            self.camera_widget.play = True
+        if self.camera_permission_granted:
+            Clock.schedule_once(lambda dt: self.start_camera(self.current_cam_index), 0.4)
 
 if __name__ == "__main__":
     QRScannerAndroidApp().run()
