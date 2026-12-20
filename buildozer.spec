@@ -25,7 +25,9 @@ android.permissions = CAMERA,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,MANAGE
 
 android.api = 35
 android.minapi = 24
-android.ndk = 25.2.9519653
+android.ndk = 25b
+android.sdk_path = /usr/local/lib/android/sdk
+android.ndk_path = /usr/local/lib/android/sdk/ndk/25.2.9519653
 android.accept_sdk_license = True
 
 # Double architecture : 64 bits (arm64-v8a) ET 32 bits (armeabi-v7a, ex: Galaxy Tab A SM-T510)
