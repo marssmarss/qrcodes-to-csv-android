@@ -72,6 +72,8 @@ jobs:
 
       - name: Compiler l'APK ${{ matrix.label }} (${{ matrix.arch }})
         run: |
+          mkdir -p ~/.config/.android
+          chmod -R u+rwX ~/.config
           sed -i "s/^android.archs =.*/android.archs = ${{ matrix.arch }}/" buildozer.spec
           yes | buildozer -v android debug
 
