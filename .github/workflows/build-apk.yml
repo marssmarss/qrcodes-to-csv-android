@@ -26,13 +26,13 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Installer Java 17 (requis par Android SDK 35)
+      - name: Installer Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Installer build-tools 35.0.0 et NDK 25b
+      - name: Installer build-tools 35.0.0 (aidl) et NDK 25b dans le SDK système
         run: |
           SDK_BIN=$(find /usr/local/lib/android/sdk/cmdline-tools -name sdkmanager | head -n 1)
           yes | "$SDK_BIN" --licenses
@@ -56,12 +56,9 @@ jobs:
           path: |
             .buildozer
             ~/.buildozer
-          key: buildozer-qr-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-qr-v3-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
 
-      - name: Configurer l'architecture ${{ matrix.arch }} et compiler l'APK
-        env:
-          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/25.2.9519653
+      - name: Compiler l'APK ${{ matrix.label }} (${{ matrix.arch }})
         run: |
           sed -i "s/^android.archs =.*/android.archs = ${{ matrix.arch }}/" buildozer.spec
           yes | buildozer -v android debug
