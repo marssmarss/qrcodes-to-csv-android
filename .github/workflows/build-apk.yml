@@ -4,8 +4,18 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-android:
+  build-apk:
+    name: APK Android (${{ matrix.label }})
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: armeabi-v7a
+            label: 32-bit
+          - arch: arm64-v8a
+            label: 64-bit
 
     steps:
       - name: Récupérer le code source
@@ -22,6 +32,14 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Configurer Android SDK et build-tools (aidl)
+        uses: android-actions/setup-android@v3
+
+      - name: Installer build-tools 35.0.0 et NDK 25b
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;25.2.9519653"
+
       - name: Installer les dépendances système (Buildozer + ZBar)
         run: |
           sudo apt-get update
@@ -34,33 +52,24 @@ jobs:
           pip install --upgrade pip
           pip install buildozer Cython==0.29.36 virtualenv
 
-      - name: Cache Buildozer
+      - name: Cache Buildozer (${{ matrix.arch }})
         uses: actions/cache@v4
         with:
           path: |
             .buildozer
             ~/.buildozer
-          key: buildozer-qr-v2-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-qr-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
 
-      - name: Installer build-tools (aidl) et compiler l'APK
+      - name: Configurer l'architecture ${{ matrix.arch }} et compiler l'APK
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/25.2.9519653
         run: |
-          # Pré-installation du SDK et des build-tools (contenant aidl) si absents du cache
-          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          if [ ! -f "$SDK_DIR/build-tools/35.0.0/aidl" ]; then
-            mkdir -p "$SDK_DIR/cmdline-tools"
-            wget -q https://google.com -O /tmp/cmdline.zip
-            unzip -q /tmp/cmdline.zip -d /tmp/cmdline_extract
-            mv /tmp/cmdline_extract/cmdline-tools "$SDK_DIR/cmdline-tools/latest"
-            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" \
-              "platform-tools" \
-              "platforms;android-35" \
-              "build-tools;35.0.0"
-          fi
-
+          sed -i "s/^android.archs =.*/android.archs = ${{ matrix.arch }}/" buildozer.spec
           yes | buildozer -v android debug
 
-      - name: Publier l'APK dans les Artifacts
+      - name: Publier l'APK ${{ matrix.label }} dans les Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: qrcodes_to_csv-android-32-64bit
+          name: qrcodes_to_csv-android-${{ matrix.label }}-${{ matrix.arch }}
           path: bin/*.apk
