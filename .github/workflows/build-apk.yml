@@ -38,13 +38,12 @@ jobs:
           CMDLINE_DIR=$(find "$SDK_DIR/cmdline-tools" -maxdepth 1 -mindepth 1 -type d | head -n 1)
           SDK_BIN="$CMDLINE_DIR/bin/sdkmanager"
 
-          # Lien symbolique attendu par Buildozer (/usr/local/lib/android/sdk/tools/bin/sdkmanager)
           sudo ln -sfn "$CMDLINE_DIR" "$SDK_DIR/tools"
 
           yes | sudo "$SDK_BIN" --licenses
           sudo "$SDK_BIN" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;25.2.9519653"
 
-      - name: Installer les dépendances système (Buildozer + ZBar)
+      - name: Installer les dépendances système (Buildozer + CMake 3 + ZBar)
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -53,6 +52,10 @@ jobs:
             libncurses5-dev libncursesw5-dev libtinfo6 \
             cmake libffi-dev libssl-dev automake gettext \
             libzbar-dev
+
+          # Force l'utilisation de CMake 3.28 (/usr/bin/cmake) au lieu de CMake 4 (/usr/local/bin/cmake)
+          sudo ln -sf /usr/bin/cmake /usr/local/bin/cmake
+
           pip install --upgrade pip
           pip install buildozer Cython==0.29.36 virtualenv
 
@@ -62,11 +65,9 @@ jobs:
           path: |
             .buildozer
             ~/.buildozer
-          key: buildozer-qr-v4-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-qr-v5-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Compiler l'APK ${{ matrix.label }} (${{ matrix.arch }})
-        env:
-          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: |
           sed -i "s/^android.archs =.*/android.archs = ${{ matrix.arch }}/" buildozer.spec
           yes | buildozer -v android debug
