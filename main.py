@@ -28,8 +28,19 @@ from kivy.utils import platform
 from PIL import Image as PILImage
 from pyzbar.pyzbar import decode as zbar_decode
 
-# Remonte la vue au-dessus du clavier virtuel Android sans écraser les widgets
 Window.softinput_mode = "pan"
+
+def create_centered_input(**kwargs):
+    """Crée un TextInput dont le texte est toujours centré verticalement sur Android."""
+    ti = TextInput(multiline=False, **kwargs)
+
+    def _update_padding(instance, *args):
+        v_pad = max(4, (instance.height - instance.line_height) / 2.0)
+        instance.padding = [14, v_pad, 14, v_pad]
+
+    ti.bind(height=_update_padding, line_height=_update_padding)
+    Clock.schedule_once(lambda dt: _update_padding(ti), 0.05)
+    return ti
 
 def request_storage_all_files_android11():
     """Ouvre l'écran d'autorisation 'Accès à tous les fichiers' sur Android 11+."""
@@ -165,9 +176,12 @@ class QRScannerAndroidApp(App):
         add_card_background(overlay, rgba=(0.03, 0.05, 0.08, 0.45), radius=0)
         root_float.add_widget(overlay)
 
-        # --- LAYOUT ADAPTATIF (Paysage / Portrait) ---
+        # --- LAYOUT ADAPTATIF (Paysage / Portrait) avec marge basse de sécurité ---
         self.main_layout = BoxLayout(
-            orientation="horizontal", padding=10, spacing=10, size_hint=(1, 1)
+            orientation="horizontal",
+            padding=[10, 10, 10, 22],
+            spacing=10,
+            size_hint=(1, 1),
         )
 
         # Panneau Caméra
@@ -244,7 +258,7 @@ class QRScannerAndroidApp(App):
         scroll.add_widget(self.history_grid)
         self.right_panel.add_widget(scroll)
 
-        # Zone d'observation globale avec centrage vertical automatique du texte
+        # Zone d'observation globale (height=120, texte centré automatiquement)
         obs_box = BoxLayout(orientation="vertical", size_hint=(1, None), height=120, spacing=6)
         obs_lbl = Label(
             text="Observation globale (écrase la 7e colonne pour tous) :",
@@ -259,9 +273,8 @@ class QRScannerAndroidApp(App):
         obs_lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
         obs_box.add_widget(obs_lbl)
 
-        self.obs_input = TextInput(
+        self.obs_input = create_centered_input(
             hint_text="Saisir une observation globale (ou laisser vide)...",
-            multiline=False,
             size_hint=(1, None),
             height=68,
             font_size="17sp",
@@ -270,20 +283,10 @@ class QRScannerAndroidApp(App):
             hint_text_color=(0.6, 0.68, 0.78, 1),
             cursor_color=(0.3, 0.85, 1, 1),
         )
-
-        # Centre automatiquement le texte verticalement dans la boîte
-        def center_input_text(instance, *args):
-            v_pad = max(6, (instance.height - instance.line_height) / 2.0)
-            instance.padding = [14, v_pad, 14, v_pad]
-
-        self.obs_input.bind(height=center_input_text, line_height=center_input_text)
-        Clock.schedule_once(lambda dt: center_input_text(self.obs_input), 0.1)
-
         obs_box.add_widget(self.obs_input)
         self.right_panel.add_widget(obs_box)
 
-
-        # Boutons d'action en bas (bien séparés de obs_box grâce à spacing=10)
+        # Boutons d'action en bas
         btn_box = BoxLayout(orientation="horizontal", size_hint=(1, None), height=52, spacing=10)
         btn_clear = Button(
             text="Tout vider",
@@ -342,7 +345,6 @@ class QRScannerAndroidApp(App):
             from android.permissions import Permission, check_permission, request_permissions
 
             def on_perms_result(permissions, grants):
-                # Vérifie si la permission CAMERA a été accordée
                 cam_ok = False
                 for perm, grant in zip(permissions, grants):
                     if perm == Permission.CAMERA and grant:
@@ -374,7 +376,6 @@ class QRScannerAndroidApp(App):
             self.set_status(f"Erreur init permissions: {exc}", (1, 0.3, 0.3, 1))
 
     def release_current_camera(self):
-        """Libère proprement le matériel caméra Android avant d'en ouvrir un autre."""
         if self.camera_widget is not None:
             try:
                 self.camera_widget.play = False
@@ -396,12 +397,9 @@ class QRScannerAndroidApp(App):
         self.current_cam_index = index
         self.set_status(f"Ouverture de la caméra {index}...", (0.3, 0.85, 1, 1))
         self.release_current_camera()
-
-        # Laisse 0.35s au pilote matériel Android pour libérer le capteur précédent
         Clock.schedule_once(lambda dt: self._mount_camera_widget(index), 0.35)
 
     def _mount_camera_widget(self, index):
-        # Essaie 640x480 puis la résolution par défaut (-1, -1) si le capteur arrière refuse 640x480
         for res in [(640, 480), (-1, -1)]:
             try:
                 cam = Camera(
@@ -550,23 +548,23 @@ class QRScannerAndroidApp(App):
         item = self.scanned_items[index]
         cols = item["cols"]
 
-        content = BoxLayout(orientation="vertical", padding=10, spacing=8)
+        content = BoxLayout(orientation="vertical", padding=10, spacing=10)
         scroll = ScrollView(size_hint=(1, 1))
-        fields_grid = GridLayout(cols=1, spacing=8, size_hint_y=None)
+        fields_grid = GridLayout(cols=1, spacing=10, size_hint_y=None)
         fields_grid.bind(minimum_height=fields_grid.setter("height"))
 
         inputs = []
         for h_idx, header in enumerate(self.headers):
-            field_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=48)
+            field_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=56, spacing=8)
             field_row.add_widget(
                 Label(text=f"{header} :", size_hint_x=0.45, halign="left", font_size="13sp")
             )
-            ti = TextInput(
+            ti = create_centered_input(
                 text=cols[h_idx],
-                multiline=False,
                 size_hint_x=0.55,
                 font_size="16sp",
-                padding=[10, 12, 10, 12],
+                background_color=(0.15, 0.20, 0.28, 0.98),
+                foreground_color=(1, 1, 1, 1),
             )
             inputs.append(ti)
             field_row.add_widget(ti)
@@ -575,7 +573,7 @@ class QRScannerAndroidApp(App):
         scroll.add_widget(fields_grid)
         content.add_widget(scroll)
 
-        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=48, spacing=10)
+        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=50, spacing=10)
         btn_cancel = Button(
             text="Annuler",
             font_size="15sp",
@@ -632,25 +630,27 @@ class QRScannerAndroidApp(App):
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         default_name = f"export_qrcodes_{timestamp}.csv"
 
-        content = BoxLayout(orientation="vertical", padding=10, spacing=10)
+        content = BoxLayout(orientation="vertical", padding=10, spacing=12)
         filechooser = FileChooserIconView(path=self.get_download_dir(), dirselect=True)
         content.add_widget(filechooser)
 
-        name_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=50, spacing=8)
+        # Champ nom de fichier agrandi (height=62) et centré verticalement
+        name_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=62, spacing=10)
         name_row.add_widget(
-            Label(text="Fichier :", size_hint_x=0.25, bold=True, font_size="15sp")
+            Label(text="Fichier :", size_hint_x=0.22, bold=True, font_size="15sp")
         )
-        filename_input = TextInput(
+        filename_input = create_centered_input(
             text=default_name,
-            multiline=False,
-            size_hint_x=0.75,
-            font_size="16sp",
-            padding=[10, 12, 10, 12],
+            size_hint_x=0.78,
+            font_size="17sp",
+            background_color=(0.15, 0.20, 0.28, 0.98),
+            foreground_color=(1, 1, 1, 1),
+            cursor_color=(0.3, 0.85, 1, 1),
         )
         name_row.add_widget(filename_input)
         content.add_widget(name_row)
 
-        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=48, spacing=10)
+        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=50, spacing=10)
         btn_cancel = Button(
             text="Annuler",
             font_size="15sp",
