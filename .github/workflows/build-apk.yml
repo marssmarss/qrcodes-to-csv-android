@@ -32,13 +32,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configurer Android SDK et build-tools (aidl)
-        uses: android-actions/setup-android@v3
-
       - name: Installer build-tools 35.0.0 et NDK 25b
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;25.2.9519653"
+          SDK_BIN=$(find /usr/local/lib/android/sdk/cmdline-tools -name sdkmanager | head -n 1)
+          yes | "$SDK_BIN" --licenses
+          "$SDK_BIN" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;25.2.9519653"
 
       - name: Installer les dépendances système (Buildozer + ZBar)
         run: |
@@ -62,8 +60,8 @@ jobs:
 
       - name: Configurer l'architecture ${{ matrix.arch }} et compiler l'APK
         env:
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/25.2.9519653
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/25.2.9519653
         run: |
           sed -i "s/^android.archs =.*/android.archs = ${{ matrix.arch }}/" buildozer.spec
           yes | buildozer -v android debug
