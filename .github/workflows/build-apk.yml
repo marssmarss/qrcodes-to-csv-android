@@ -43,7 +43,7 @@ jobs:
           yes | sudo "$SDK_BIN" --licenses
           sudo "$SDK_BIN" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;25.2.9519653"
 
-      - name: Installer les dépendances système (Buildozer + CMake + ZBar)
+      - name: Installer les dépendances système (Buildozer + CMake + ZBar + Pillow)
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -53,14 +53,19 @@ jobs:
             cmake libffi-dev libssl-dev automake gettext \
             libzbar-dev
 
-          # Wrapper CMake 4 : injecte -DCMAKE_POLICY_VERSION_MINIMUM=3.5 sauf en mode -E
           sudo rm -f /usr/local/bin/cmake.real
           sudo mv /usr/local/bin/cmake /usr/local/bin/cmake.real
           printf '#!/bin/sh\ncase "$1" in -E|--version|--help) exec /usr/local/bin/cmake.real "$@";; *) exec /usr/local/bin/cmake.real -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "$@";; esac\n' | sudo tee /usr/local/bin/cmake > /dev/null
           sudo chmod +x /usr/local/bin/cmake
 
           pip install --upgrade pip
-          pip install buildozer Cython==0.29.36 virtualenv
+          pip install buildozer Cython==0.29.36 virtualenv pillow
+
+      - name: Générer icon.png par défaut si absent du dépôt
+        run: |
+          if [ ! -f icon.png ]; then
+            python -c "from PIL import Image, ImageDraw; img = Image.new('RGBA', (512, 512), (24, 54, 92, 255)); d = ImageDraw.Draw(img); d.rectangle([60,60,210,210], outline='white', width=24); d.rectangle([105,105,165,165], fill='white'); d.rectangle([302,60,452,210], outline='white', width=24); d.rectangle([347,105,407,165], fill='white'); d.rectangle([60,302,210,452], outline='white', width=24); d.rectangle([105,347,165,407], fill='white'); d.rectangle([302,302,360,360], fill=(46,204,113,255)); d.rectangle([390,390,452,452], fill=(46,204,113,255)); img.save('icon.png')"
+          fi
 
       - name: Cache Buildozer (${{ matrix.arch }})
         uses: actions/cache@v4
@@ -68,7 +73,7 @@ jobs:
           path: |
             .buildozer
             ~/.buildozer
-          key: buildozer-qr-v7-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-qr-v8-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Compiler l'APK ${{ matrix.label }} (${{ matrix.arch }})
         run: |
