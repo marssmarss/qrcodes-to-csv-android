@@ -1,0 +1,697 @@
+import csv
+from datetime import datetime
+import io
+import json
+import math
+import os
+import struct
+import wave
+
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.core.audio import SoundLoader
+from kivy.core.window import Window
+from kivy.graphics import Color, Rectangle, RoundedRectangle
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.button import Button
+from kivy.uix.camera import Camera
+from kivy.uix.filechooser import FileChooserIconView
+from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.image import Image
+from kivy.uix.label import Label
+from kivy.uix.popup import Popup
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.spinner import Spinner
+from kivy.uix.textinput import TextInput
+from kivy.utils import platform
+
+# Décodage QR Codes (pyzbar + PIL)
+from PIL import Image as PILImage
+from pyzbar.pyzbar import decode as zbar_decode
+
+
+def request_android_permissions():
+    """Demande les permissions Caméra et Stockage sur Android."""
+    if platform != "android":
+        return
+    try:
+        from android.permissions import Permission, request_permissions
+        from jnius import autoclass
+
+        perms = [
+            Permission.CAMERA,
+            Permission.READ_EXTERNAL_STORAGE,
+            Permission.WRITE_EXTERNAL_STORAGE,
+        ]
+        request_permissions(perms)
+
+        # Android 11+ (API 30+) : accès complet aux fichiers pour écrire dans Download
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        if BuildVersion.SDK_INT >= 30:
+            Environment = autoclass("android.os.Environment")
+            if not Environment.isExternalStorageManager():
+                Intent = autoclass("android.content.Intent")
+                Settings = autoclass("android.provider.Settings")
+                Uri = autoclass("android.net.Uri")
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                activity = PythonActivity.mActivity
+                intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                uri = Uri.fromParts("package", activity.getPackageName(), None)
+                intent.setData(uri)
+                activity.startActivity(intent)
+    except Exception as exc:
+        print(f"Erreur permissions Android: {exc}")
+
+
+def generate_beep_wav(filepath, freq=1000, duration_ms=150):
+    """Génère un fichier WAV court pour le bip sonore sur Android."""
+    if os.path.exists(filepath):
+        return
+    sample_rate = 22050
+    num_samples = int(sample_rate * (duration_ms / 1000.0))
+    with wave.open(filepath, "w") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(sample_rate)
+        frames = bytearray()
+        for i in range(num_samples):
+            val = int(16000 * math.sin(2.0 * math.pi * freq * i / sample_rate))
+            frames.extend(struct.pack("<h", val))
+        wav_file.writeframes(frames)
+
+
+def add_card_background(widget, rgba=(0.08, 0.10, 0.14, 0.85), radius=12):
+    with widget.canvas.before:
+        Color(*rgba)
+        rect = RoundedRectangle(pos=widget.pos, size=widget.size, radius=[radius])
+
+    def update_rect(instance, value):
+        rect.pos = instance.pos
+        rect.size = instance.size
+
+    widget.bind(pos=update_rect, size=update_rect)
+
+
+class QRScannerAndroidApp(App):
+
+    def build(self):
+        self.title = "qrcodes_to_csv"
+        if os.path.exists("icon.png"):
+            self.icon = "icon.png"
+
+        self.headers = [
+            "CELLULE DETENTRICE",
+            "DESIGNATION",
+            "MARQUE OU CONSTRUCTEUR",
+            "MODELE REFERENCE ( RA )",
+            "NUMERO DE SERIE",
+            "EMPLACEMENT",
+            "VERIFICATION OBSERVATION",
+        ]
+
+        self.scanned_items = []
+        self.current_cam_index = 0
+        self.camera_widget = None
+        self.is_scanning = False
+
+        # Dossier de stockage interne de l'app pour config et sons
+        self.app_dir = self.user_data_dir
+        os.makedirs(self.app_dir, exist_ok=True)
+        self.config_file = os.path.join(self.app_dir, "app_config.json")
+
+        # Génération des sons (succès et erreur)
+        beep_ok_path = os.path.join(self.app_dir, "beep_ok.wav")
+        beep_err_path = os.path.join(self.app_dir, "beep_err.wav")
+        generate_beep_wav(beep_ok_path, freq=1050, duration_ms=140)
+        generate_beep_wav(beep_err_path, freq=380, duration_ms=280)
+        self.sound_ok = SoundLoader.load(beep_ok_path)
+        self.sound_err = SoundLoader.load(beep_err_path)
+
+        # --- CONTENEUR RACINE ---
+        root_float = FloatLayout()
+
+        with root_float.canvas.before:
+            Color(0.05, 0.07, 0.10, 1)
+            self.base_bg = Rectangle(pos=root_float.pos, size=root_float.size)
+
+        self.bg_image = Image(
+            source=self.get_initial_background(),
+            allow_stretch=True,
+            keep_ratio=True,
+            size_hint=(None, None),
+        )
+        root_float.add_widget(self.bg_image)
+
+        root_float.bind(size=self.update_bg_cover, pos=self.update_bg_cover)
+        self.bg_image.bind(texture=self.update_bg_cover)
+        root_float.bind(
+            pos=lambda inst, v: setattr(self.base_bg, "pos", v),
+            size=lambda inst, v: setattr(self.base_bg, "size", v),
+        )
+
+        overlay = BoxLayout(size_hint=(1, 1))
+        add_card_background(overlay, rgba=(0.03, 0.05, 0.08, 0.45), radius=0)
+        root_float.add_widget(overlay)
+
+        # --- LAYOUT ADAPTATIF (Paysage / Portrait) ---
+        self.main_layout = BoxLayout(
+            orientation="horizontal", padding=10, spacing=10, size_hint=(1, 1)
+        )
+
+        # Panneau Caméra
+        self.left_panel = BoxLayout(
+            orientation="vertical", size_hint=(0.48, 1), padding=10, spacing=8
+        )
+        add_card_background(self.left_panel, rgba=(0.08, 0.11, 0.16, 0.88), radius=14)
+
+        cam_bar = BoxLayout(orientation="horizontal", size_hint=(1, None), height=44, spacing=6)
+        self.cam_spinner = Spinner(
+            text="Caméra Arrière (0)",
+            values=("Caméra Arrière (0)", "Caméra Frontale (1)"),
+            size_hint_x=0.68,
+            background_color=(0.18, 0.42, 0.68, 1),
+            background_normal="",
+        )
+        self.cam_spinner.bind(text=self.on_camera_select)
+
+        btn_bg = Button(
+            text="Fond...",
+            size_hint_x=0.32,
+            background_color=(0.25, 0.30, 0.38, 1),
+            background_normal="",
+            bold=True,
+        )
+        btn_bg.bind(on_press=self.choose_background_image)
+
+        cam_bar.add_widget(self.cam_spinner)
+        cam_bar.add_widget(btn_bg)
+        self.left_panel.add_widget(cam_bar)
+
+        # Conteneur pour le flux caméra Android
+        self.camera_container = BoxLayout(size_hint=(1, 1))
+        self.left_panel.add_widget(self.camera_container)
+
+        self.status_label = Label(
+            text="Initialisation des permissions caméra...",
+            size_hint=(1, None),
+            height=36,
+            bold=True,
+            color=(0.3, 0.85, 1, 1),
+        )
+        self.left_panel.add_widget(self.status_label)
+
+        # Panneau Historique & Export
+        self.right_panel = BoxLayout(
+            orientation="vertical", size_hint=(0.52, 1), padding=10, spacing=8
+        )
+        add_card_background(self.right_panel, rgba=(0.08, 0.11, 0.16, 0.88), radius=14)
+
+        self.counter_label = Label(
+            text="Éléments scannés : 0",
+            size_hint=(1, None),
+            height=32,
+            font_size="17sp",
+            bold=True,
+        )
+        self.right_panel.add_widget(self.counter_label)
+
+        scroll = ScrollView(
+            size_hint=(1, 1),
+            scroll_type=["bars", "content"],
+            bar_width=10,
+            bar_color=(0.35, 0.75, 1.0, 0.9),
+        )
+        self.history_grid = GridLayout(
+            cols=1, spacing=6, size_hint_y=None, padding=(0, 4)
+        )
+        self.history_grid.bind(minimum_height=self.history_grid.setter("height"))
+        scroll.add_widget(self.history_grid)
+        self.right_panel.add_widget(scroll)
+
+        obs_box = BoxLayout(orientation="vertical", size_hint=(1, None), height=68, spacing=4)
+        obs_box.add_widget(
+            Label(
+                text="Observation globale (écrase la 7e colonne pour tous) :",
+                size_hint=(1, None),
+                height=24,
+                font_size="13sp",
+                halign="left",
+            )
+        )
+        self.obs_input = TextInput(
+            hint_text="Laisser vide pour garder l'observation d'origine",
+            multiline=False,
+            size_hint=(1, None),
+            height=40,
+            background_color=(0.14, 0.18, 0.25, 0.95),
+            foreground_color=(1, 1, 1, 1),
+            cursor_color=(0.3, 0.85, 1, 1),
+        )
+        obs_box.add_widget(self.obs_input)
+        self.right_panel.add_widget(obs_box)
+
+        btn_box = BoxLayout(orientation="horizontal", size_hint=(1, None), height=48, spacing=10)
+        btn_clear = Button(
+            text="Tout vider",
+            size_hint_x=0.38,
+            background_color=(0.82, 0.24, 0.24, 1),
+            background_normal="",
+            bold=True,
+        )
+        btn_clear.bind(on_press=self.clear_history)
+
+        btn_export = Button(
+            text="EXPORTER CSV",
+            size_hint_x=0.62,
+            background_color=(0.14, 0.68, 0.36, 1),
+            background_normal="",
+            bold=True,
+        )
+        btn_export.bind(on_press=self.export_csv)
+
+        btn_box.add_widget(btn_clear)
+        btn_box.add_widget(btn_export)
+        self.right_panel.add_widget(btn_box)
+
+        self.main_layout.add_widget(self.left_panel)
+        self.main_layout.add_widget(self.right_panel)
+        root_float.add_widget(self.main_layout)
+
+        Window.bind(size=self.on_window_resize)
+        self.on_window_resize(Window, Window.size)
+        self.refresh_history_display()
+
+        # Demande les permissions Android puis démarre la caméra
+        Clock.schedule_once(self.init_permissions_and_camera, 0.5)
+        return root_float
+
+    def on_window_resize(self, window, size):
+        """Bascule automatiquement entre Paysage (tablette) et Portrait (téléphone)."""
+        w, h = size
+        if w >= h:
+            self.main_layout.orientation = "horizontal"
+            self.left_panel.size_hint = (0.48, 1)
+            self.right_panel.size_hint = (0.52, 1)
+        else:
+            self.main_layout.orientation = "vertical"
+            self.left_panel.size_hint = (1, 0.45)
+            self.right_panel.size_hint = (1, 0.55)
+
+    def init_permissions_and_camera(self, dt):
+        request_android_permissions()
+        Clock.schedule_once(lambda d: self.start_camera(0), 1.0)
+        # Analyse d'une image toutes les 0.25s (4 FPS) pour économiser la batterie et le CPU
+        Clock.schedule_interval(self.scan_camera_frame, 0.25)
+
+    def start_camera(self, index):
+        self.current_cam_index = index
+        self.camera_container.clear_widgets()
+        if self.camera_widget is not None:
+            self.camera_widget.play = False
+            self.camera_widget = None
+
+        try:
+            self.camera_widget = Camera(
+                index=index,
+                resolution=(640, 480),
+                play=True,
+                allow_stretch=True,
+                keep_ratio=True,
+            )
+            self.camera_container.add_widget(self.camera_widget)
+            self.set_status(f"Caméra {index} active — Visez un QR code", (0.3, 0.85, 1, 1))
+        except Exception as exc:
+            self.set_status(f"Erreur caméra {index} : {exc}", (1, 0.3, 0.3, 1))
+
+    def on_camera_select(self, spinner, text):
+        idx = 0 if "0" in text else 1
+        if idx != self.current_cam_index:
+            self.start_camera(idx)
+
+    def scan_camera_frame(self, dt):
+        if self.camera_widget is None or not self.camera_widget.texture or self.is_scanning:
+            return
+
+        self.is_scanning = True
+        try:
+            tex = self.camera_widget.texture
+            w, h = tex.size
+            if w == 0 or h == 0:
+                return
+
+            # Extraction de la texture Kivy vers PIL Image
+            pil_img = PILImage.frombytes(mode="RGBA", size=(w, h), data=tex.pixels)
+            # Sur Android, la texture caméra est souvent inversée verticalement
+            pil_img = pil_img.transpose(PILImage.FLIP_TOP_BOTTOM).convert("L")
+
+            decoded_objects = zbar_decode(pil_img)
+            for obj in decoded_objects:
+                raw_text = obj.data.decode("utf-8", errors="replace").strip()
+                if raw_text:
+                    self.process_qr_data(raw_text)
+                    break
+        except Exception:
+            pass
+        finally:
+            self.is_scanning = False
+
+    def play_beep(self, success=True):
+        snd = self.sound_ok if success else self.sound_err
+        if snd:
+            snd.stop()
+            snd.play()
+
+    def set_status(self, text, color):
+        self.status_label.text = text
+        self.status_label.color = color
+
+    def process_qr_data(self, raw_data):
+        if any(item["raw"] == raw_data for item in self.scanned_items):
+            self.set_status("Déjà scanné (présentez le suivant)", (1, 0.8, 0.2, 1))
+            return
+
+        columns = [col.strip() for col in raw_data.split(";")]
+        if len(columns) != 7:
+            self.set_status(
+                f"Format invalide ({len(columns)} colonnes au lieu de 7)", (1, 0.3, 0.3, 1)
+            )
+            self.play_beep(success=False)
+            return
+
+        self.scanned_items.append({"raw": raw_data, "cols": columns})
+        self.play_beep(success=True)
+        self.set_status(f"Ajouté : {columns[1]} ({columns[4]})", (0.2, 1, 0.4, 1))
+        self.refresh_history_display()
+
+    def refresh_history_display(self):
+        self.history_grid.clear_widgets()
+        count = len(self.scanned_items)
+        self.counter_label.text = f"Éléments scannés : {count}"
+
+        if count == 0:
+            self.history_grid.add_widget(
+                Label(text="Aucun scan enregistré.", size_hint_y=None, height=40)
+            )
+            return
+
+        for idx, item in enumerate(self.scanned_items):
+            cols = item["cols"]
+            row_box = BoxLayout(
+                orientation="horizontal",
+                size_hint_y=None,
+                height=56,
+                padding=(8, 4),
+                spacing=6,
+            )
+            add_card_background(row_box, rgba=(0.14, 0.18, 0.26, 0.92), radius=8)
+
+            info_lbl = Label(
+                text=f"[b]{idx + 1}. {cols[1]}[/b] ({cols[2]}) | S/N: {cols[4]}\nObs: [color=66ccff]{cols[6]}[/color]",
+                markup=True,
+                font_size="13sp",
+                halign="left",
+                valign="middle",
+                size_hint_x=0.66,
+            )
+            info_lbl.bind(
+                width=lambda inst, w: setattr(inst, "text_size", (w, None))
+            )
+
+            btn_edit = Button(
+                text="Modif.",
+                size_hint_x=0.20,
+                background_color=(0.2, 0.5, 0.8, 1),
+                background_normal="",
+            )
+            btn_edit.bind(on_press=lambda inst, i=idx: self.open_edit_popup(i))
+
+            btn_del = Button(
+                text="X",
+                size_hint_x=0.14,
+                background_color=(0.8, 0.2, 0.2, 1),
+                background_normal="",
+                bold=True,
+            )
+            btn_del.bind(on_press=lambda inst, i=idx: self.delete_item(i))
+
+            row_box.add_widget(info_lbl)
+            row_box.add_widget(btn_edit)
+            row_box.add_widget(btn_del)
+            self.history_grid.add_widget(row_box)
+
+    def delete_item(self, index):
+        if 0 <= index < len(self.scanned_items):
+            removed = self.scanned_items.pop(index)
+            self.refresh_history_display()
+            self.set_status(f"Supprimé : {removed['cols'][1]}", (1, 0.6, 0.2, 1))
+
+    def open_edit_popup(self, index):
+        item = self.scanned_items[index]
+        cols = item["cols"]
+
+        content = BoxLayout(orientation="vertical", padding=10, spacing=8)
+        scroll = ScrollView(size_hint=(1, 1))
+        fields_grid = GridLayout(cols=1, spacing=6, size_hint_y=None)
+        fields_grid.bind(minimum_height=fields_grid.setter("height"))
+
+        inputs = []
+        for h_idx, header in enumerate(self.headers):
+            field_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=38)
+            field_row.add_widget(
+                Label(text=f"{header} :", size_hint_x=0.45, halign="left", font_size="12sp")
+            )
+            ti = TextInput(text=cols[h_idx], multiline=False, size_hint_x=0.55)
+            inputs.append(ti)
+            field_row.add_widget(ti)
+            fields_grid.add_widget(field_row)
+
+        scroll.add_widget(fields_grid)
+        content.add_widget(scroll)
+
+        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=44, spacing=10)
+        btn_cancel = Button(
+            text="Annuler", background_color=(0.5, 0.5, 0.5, 1), background_normal=""
+        )
+        btn_save = Button(
+            text="Enregistrer",
+            background_color=(0.14, 0.68, 0.36, 1),
+            background_normal="",
+            bold=True,
+        )
+        btn_row.add_widget(btn_cancel)
+        btn_row.add_widget(btn_save)
+        content.add_widget(btn_row)
+
+        popup = Popup(
+            title=f"Modifier la ligne #{index + 1}",
+            content=content,
+            size_hint=(0.9, 0.85),
+        )
+
+        def save_changes(inst):
+            self.scanned_items[index]["cols"] = [ti.text.strip() for ti in inputs]
+            self.refresh_history_display()
+            self.set_status(f"Ligne #{index + 1} mise à jour.", (0.3, 0.85, 1, 1))
+            popup.dismiss()
+
+        btn_cancel.bind(on_press=popup.dismiss)
+        btn_save.bind(on_press=save_changes)
+        popup.open()
+
+    def clear_history(self, instance):
+        self.scanned_items.clear()
+        self.obs_input.text = ""
+        self.refresh_history_display()
+        self.set_status("Historique vidé. Prêt pour de nouveaux scans.", (0.3, 0.85, 1, 1))
+
+    def get_download_dir(self):
+        if platform == "android":
+            dl = "/storage/emulated/0/Download"
+            if os.path.exists(dl):
+                return dl
+        return os.path.expanduser("~")
+
+    def export_csv(self, instance):
+        if not self.scanned_items:
+            self.show_popup("Attention", "Aucun scan à exporter.")
+            return
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        default_name = f"export_qrcodes_{timestamp}.csv"
+
+        content = BoxLayout(orientation="vertical", padding=10, spacing=10)
+        filechooser = FileChooserIconView(path=self.get_download_dir(), dirselect=True)
+        content.add_widget(filechooser)
+
+        name_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=40, spacing=8)
+        name_row.add_widget(Label(text="Fichier :", size_hint_x=0.25, bold=True))
+        filename_input = TextInput(text=default_name, multiline=False, size_hint_x=0.75)
+        name_row.add_widget(filename_input)
+        content.add_widget(name_row)
+
+        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=44, spacing=10)
+        btn_cancel = Button(
+            text="Annuler", background_color=(0.5, 0.5, 0.5, 1), background_normal=""
+        )
+        btn_save = Button(
+            text="Enregistrer ici",
+            background_color=(0.14, 0.68, 0.36, 1),
+            background_normal="",
+            bold=True,
+        )
+        btn_row.add_widget(btn_cancel)
+        btn_row.add_widget(btn_save)
+        content.add_widget(btn_row)
+
+        popup = Popup(
+            title="Choisir le dossier de sauvegarde (Download)",
+            content=content,
+            size_hint=(0.9, 0.85),
+        )
+
+        def confirm_save(inst):
+            fname = filename_input.text.strip()
+            if not fname:
+                return
+            if not fname.lower().endswith(".csv"):
+                fname += ".csv"
+
+            target_dir = filechooser.path
+            if filechooser.selection and os.path.isdir(filechooser.selection[0]):
+                target_dir = filechooser.selection[0]
+
+            filepath = os.path.join(target_dir, fname)
+            popup.dismiss()
+            self._write_csv_file(filepath)
+
+        btn_cancel.bind(on_press=popup.dismiss)
+        btn_save.bind(on_press=confirm_save)
+        popup.open()
+
+    def _write_csv_file(self, filepath):
+        custom_obs = self.obs_input.text.strip()
+        try:
+            with open(filepath, mode="w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f, delimiter=";")
+                writer.writerow(self.headers)
+                for item in self.scanned_items:
+                    row_to_write = list(item["cols"])
+                    if custom_obs:
+                        row_to_write[6] = custom_obs
+                    writer.writerow(row_to_write)
+
+            self.show_popup(
+                "Export réussi",
+                f"{len(self.scanned_items)} élément(s) exporté(s) vers :\n{filepath}",
+            )
+        except Exception as exc:
+            self.show_popup("Erreur d'export", str(exc))
+
+    def update_bg_cover(self, *args):
+        if not self.bg_image.texture or not self.bg_image.parent:
+            return
+        win_w, win_h = self.bg_image.parent.size
+        tex_w, tex_h = self.bg_image.texture.size
+        if win_h == 0 or tex_h == 0:
+            return
+        win_ratio = win_w / float(win_h)
+        tex_ratio = tex_w / float(tex_h)
+        if win_ratio > tex_ratio:
+            new_w = win_w
+            new_h = win_w / tex_ratio
+        else:
+            new_h = win_h
+            new_w = win_h * tex_ratio
+        self.bg_image.size = (new_w, new_h)
+        self.bg_image.center = self.bg_image.parent.center
+
+    def get_initial_background(self):
+        if os.path.exists(self.config_file):
+            try:
+                with open(self.config_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    saved_bg = data.get("background", "")
+                    if saved_bg and os.path.exists(saved_bg):
+                        return saved_bg
+            except Exception:
+                pass
+        for default_name in ("background.jpg", "background.png"):
+            if os.path.exists(default_name):
+                return default_name
+        return ""
+
+    def choose_background_image(self, instance):
+        content = BoxLayout(orientation="vertical", padding=10, spacing=10)
+        filechooser = FileChooserIconView(
+            path=self.get_download_dir(),
+            filters=["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp"],
+        )
+        content.add_widget(filechooser)
+
+        btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=44, spacing=10)
+        btn_cancel = Button(
+            text="Annuler", background_color=(0.5, 0.5, 0.5, 1), background_normal=""
+        )
+        btn_select = Button(
+            text="Appliquer ce fond",
+            background_color=(0.18, 0.42, 0.68, 1),
+            background_normal="",
+            bold=True,
+        )
+        btn_row.add_widget(btn_cancel)
+        btn_row.add_widget(btn_select)
+        content.add_widget(btn_row)
+
+        popup = Popup(
+            title="Choisir une image de fond",
+            content=content,
+            size_hint=(0.9, 0.85),
+        )
+
+        def on_select(inst):
+            if filechooser.selection and os.path.isfile(filechooser.selection[0]):
+                filepath = filechooser.selection[0]
+                self.bg_image.source = filepath
+                self.bg_image.reload()
+                Clock.schedule_once(self.update_bg_cover, 0)
+                try:
+                    with open(self.config_file, "w", encoding="utf-8") as f:
+                        json.dump({"background": filepath}, f, indent=2)
+                except Exception:
+                    pass
+                popup.dismiss()
+
+        btn_cancel.bind(on_press=popup.dismiss)
+        btn_select.bind(on_press=on_select)
+        popup.open()
+
+    def show_popup(self, title, message):
+        content = BoxLayout(orientation="vertical", padding=10, spacing=10)
+        lbl = Label(text=message, halign="center")
+        lbl.bind(width=lambda inst, w: setattr(inst, "text_size", (w - 20, None)))
+        content.add_widget(lbl)
+        btn = Button(
+            text="OK",
+            size_hint=(1, 0.35),
+            background_color=(0.18, 0.42, 0.68, 1),
+            background_normal="",
+            bold=True,
+        )
+        popup = Popup(title=title, content=content, size_hint=(0.75, 0.45))
+        btn.bind(on_press=popup.dismiss)
+        content.add_widget(btn)
+        popup.open()
+
+    def on_pause(self):
+        if self.camera_widget:
+            self.camera_widget.play = False
+        return True
+
+    def on_resume(self):
+        if self.camera_widget:
+            self.camera_widget.play = True
+
+
+if __name__ == "__main__":
+    QRScannerAndroidApp().run()
