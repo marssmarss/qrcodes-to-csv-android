@@ -68,7 +68,7 @@ jobs:
           path: |
             .buildozer
             ~/.buildozer
-          key: buildozer-qr-v6-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-qr-v7-${{ matrix.arch }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Compiler l'APK ${{ matrix.label }} (${{ matrix.arch }})
         run: |
