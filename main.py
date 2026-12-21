@@ -248,7 +248,7 @@ class QRScannerAndroidApp(App):
         scroll = ScrollView(
             size_hint=(1, 1),
             scroll_type=["bars", "content"],
-            bar_width=10,
+            bar_width=14,
             bar_color=(0.35, 0.75, 1.0, 0.9),
         )
         self.history_grid = GridLayout(
